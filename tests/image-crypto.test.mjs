@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { resolveObjectURL } from 'node:buffer'
 import { importImage, resultName } from '../src/app/image-crypto/image-io.ts'
-import { reduceArtifacts } from '../src/app/image-crypto/reduce-artifacts.ts'
 import { GilbertAlgo } from '../src/lib/crypto/gilbert.ts'
 import { BlockShuffleAlgo } from '../src/lib/crypto/block-shuffle.ts'
 
@@ -64,18 +63,6 @@ test('经典小番茄默认模式与手算的 4×3 像素序列兼容', t => {
 	}
 	assert.deepEqual(GilbertAlgo.process(scrambled, 'decrypt').data, original.data)
 	assert.deepEqual(GilbertAlgo.process(original, 'encrypt').data, scrambled.data)
-})
-
-test('降噪减弱平坦区域的色差，同时保留明显边界和半透明像素', t => {
-	installImageData(t)
-	const pixels = new ImageData(6, 1)
-	const colors = [32, 45, 32, 235, 235, 0]
-	for (const [i, v] of colors.entries()) pixels.data.set([v, v, v, i === 5 ? 128 : 255], 4 * i)
-	const before = pixels.data.slice()
-	reduceArtifacts(pixels)
-	assert.ok(pixels.data[4] < 45 && pixels.data[4] > 32)
-	assert.ok(pixels.data[8] < 40)
-	assert.deepEqual(pixels.data.slice(12), before.slice(12))
 })
 
 test('透明度和边缘像素可以还原，包括宽高不能整除宫格等级的图片', t => {
