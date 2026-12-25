@@ -1,0 +1,70 @@
+html[data-theme='bamboo-ink'] .article-actions {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+html[data-theme='bamboo-ink'] :is(.article-like, .ink-scroll-top) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	border: 1px solid #285d4940;
+	border-radius: 12px;
+	color: #285d49;
+	background: url('/images/xuan-grain.svg') #fafbf4;
+	box-shadow:
+		inset 0 0 0 3px #ffffff80,
+		0 3px 10px #19382a10;
+	cursor: pointer;
+	transition:
+		background-color 180ms,
+		border-color 180ms;
+
+	&:hover {
+		border-color: #285d4980;
+		background-color: #e3efe5;
+	}
+
+	&:focus-visible {
+		outline: 2px solid #285d49;
+		outline-offset: 3px;
+	}
+}
+
+html[data-theme='bamboo-ink'] .article-like {
+	& .like-count-badge {
+		display: none;
+	}
+
+	& svg {
+		color: #ac493b;
+		fill: currentColor;
+	}
+
+	& .heartbeat {
+		width: 20px;
+		height: 20px;
+		stroke-width: 1.75;
+	}
+
+	&[data-liked='false'] .heartbeat {
+		fill: #ac493b12;
+	}
+
+	&[data-liked='true'] {
+		border-color: #ac493b59;
+		background-color: #fff3ea;
+	}
+}
+
+@media (width < 640px) {
+	.ink-scroll-top {
+		position: fixed;
+		z-index: 50;
+		right: 20px;
+		bottom: calc(28px + env(safe-area-inset-bottom));
+	}
+}

@@ -1,11 +1,11 @@
 import { useCenterStore } from '@/hooks/use-center'
 import Card from '@/components/card'
-import { useConfigStore } from './stores/config-store'
-import { HomeDraggableLayer } from './home-draggable-layer'
+import { getActiveThemeId, getAvatarUrl, useConfigStore } from '@/stores/config-store'
+import BambooPortrait from './bamboo-portrait'
+import cardStyles from '@/config/card-styles.json'
+import Link from 'next/link'
 
-function getGreeting() {
-	const hour = new Date().getHours()
-
+function getGreeting(hour: number) {
 	if (hour >= 6 && hour < 12) {
 		return 'Good Morning'
 	} else if (hour >= 12 && hour < 18) {
@@ -19,38 +19,40 @@ function getGreeting() {
 
 export default function HiCard() {
 	const center = useCenterStore()
-	const { cardStyles, siteContent } = useConfigStore()
-	const greeting = getGreeting()
+	const { siteContent } = useConfigStore()
+	const bamboo = getActiveThemeId(siteContent) === 'bamboo-ink'
+	const greeting = getGreeting(new Date().getHours())
 	const styles = cardStyles.hiCard
 	const username = siteContent.meta.username || 'Suni'
 
-	const x = styles.offsetX !== null ? center.x + styles.offsetX : center.x - styles.width / 2
-	const y = styles.offsetY !== null ? center.y + styles.offsetY : center.y - styles.height / 2
+	const x = center.x - styles.width / 2
+	const y = center.y - styles.height / 2
+
+	const profile = (
+		<>
+			<Link href='/avatar' className='hi-card-avatar-frame relative mx-auto inline-block'>
+				<img
+					src={getAvatarUrl(siteContent)}
+					alt='avatar'
+					className='hi-card-avatar mx-auto rounded-full object-cover'
+					style={{ width: 120, height: 120, boxShadow: ' 0 16px 32px -5px #E2D9CE' }}
+				/>
+			</Link>
+			<h1 className='font-averia mt-3 text-2xl'>
+				{greeting} <br /> I'm <span className='text-linear text-[32px]'>{username}</span> , <br /> Nice to meet you!
+			</h1>
+		</>
+	)
 
 	return (
-		<HomeDraggableLayer cardKey='hiCard' x={x} y={y} width={styles.width} height={styles.height}>
-			<Card order={styles.order} width={styles.width} height={styles.height} x={x} y={y} className='relative text-center max-sm:static max-sm:translate-0'>
-				{siteContent.enableChristmas && (
-					<>
-						<img
-							src='/images/christmas/snow-1.webp'
-							alt='Christmas decoration'
-							className='pointer-events-none absolute'
-							style={{ width: 180, left: -20, top: -25, opacity: 0.9 }}
-						/>
-						<img
-							src='/images/christmas/snow-2.webp'
-							alt='Christmas decoration'
-							className='pointer-events-none absolute'
-							style={{ width: 160, bottom: -12, right: -8, opacity: 0.9 }}
-						/>
-					</>
-				)}
-				<img src='/images/avatar.png' className='mx-auto rounded-full' style={{ width: 120, height: 120, boxShadow: ' 0 16px 32px -5px #E2D9CE' }} />
-				<h1 className='font-averia mt-3 text-2xl'>
-					{greeting} <br /> I'm <span className='text-linear text-[32px]'>{username}</span> , <br /> Nice to meet you!
-				</h1>
-			</Card>
-		</HomeDraggableLayer>
+		<Card
+			order={styles.order}
+			width={styles.width}
+			height={styles.height}
+			x={x}
+			y={y}
+			className='home-profile relative text-center max-sm:static max-sm:translate-0'>
+			{bamboo ? <BambooPortrait>{profile}</BambooPortrait> : profile}
+		</Card>
 	)
 }

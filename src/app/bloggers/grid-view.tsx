@@ -4,6 +4,9 @@ import { useState } from 'react'
 
 import { type AvatarItem } from './components/avatar-upload-dialog'
 import { BloggerCard } from './components/blogger-card'
+import { Input } from '@/components/ui'
+
+export type BloggerStatus = 'recent' | 'disconnected'
 
 export interface Blogger {
 	name: string
@@ -11,6 +14,7 @@ export interface Blogger {
 	url: string
 	description: string
 	stars: number
+	status?: BloggerStatus
 }
 
 interface GridViewProps {
@@ -22,21 +26,49 @@ interface GridViewProps {
 
 export default function GridView({ bloggers, isEditMode = false, onUpdate, onDelete }: GridViewProps) {
 	const [searchTerm, setSearchTerm] = useState('')
+	const [selectedCategory, setSelectedCategory] = useState<BloggerStatus>('recent')
 
-	const filteredBloggers = bloggers.filter(
-		blogger => blogger.name.toLowerCase().includes(searchTerm.toLowerCase()) || blogger.description.toLowerCase().includes(searchTerm.toLowerCase())
-	)
+	const filteredBloggers = bloggers.filter(blogger => {
+		const status = blogger.status ?? 'recent'
+		const matchesCategory = status === selectedCategory
+		const matchesSearch =
+			blogger.name.toLowerCase().includes(searchTerm.toLowerCase()) || blogger.description.toLowerCase().includes(searchTerm.toLowerCase())
+		return matchesCategory && matchesSearch
+	})
 
 	return (
 		<div className='mx-auto w-full max-w-7xl px-6 pt-24 pb-12'>
-			<div className='mb-8'>
-				<input
+			<div className='mb-8 space-y-4'>
+				<Input
 					type='text'
 					placeholder='搜索博主...'
 					value={searchTerm}
 					onChange={e => setSearchTerm(e.target.value)}
-					className='focus:ring-brand mx-auto block w-full max-w-md rounded-lg border border-gray-300 px-4 py-2 focus:ring-2 focus:outline-none'
+					className='mx-auto block max-w-md'
 				/>
+
+				<div className='flex flex-wrap justify-center gap-2'>
+					<button
+						type='button'
+						onClick={() => setSelectedCategory('recent')}
+						className={`filter-pill rounded-full border px-4 py-1.5 text-sm transition-all ${
+							selectedCategory === 'recent'
+								? 'filter-pill-active border-brand bg-brand text-white shadow-xs'
+								: 'border-border bg-card text-secondary hover:text-primary'
+						}`}>
+						近期更新
+					</button>
+					<button
+						type='button'
+						onClick={() => setSelectedCategory('disconnected')}
+						className={`filter-pill rounded-full border px-4 py-1.5 text-sm transition-all ${
+							selectedCategory === 'disconnected'
+								? 'filter-pill-active border-brand bg-brand text-white shadow-xs'
+								: 'border-border bg-card text-secondary hover:text-primary'
+						}`}>
+						长期失联
+					</button>
+				</div>
 			</div>
 
 			<div className='grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-3'>

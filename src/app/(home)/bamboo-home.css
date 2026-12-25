@@ -1,0 +1,244 @@
+/* The home grid and the shared navigation and music cards live under the same main. */
+html[data-theme='bamboo-ink'] main:has(> .home-cards) {
+	--paper-grain: url('/images/xuan-grain.svg');
+	--ink-rule: linear-gradient(90deg, #b99752, #dfcc92 12%, #668d7744 35%, transparent);
+	--book-face: Georgia, 'Songti SC', 'Noto Serif CJK SC', SimSun, serif;
+
+	.card:not(.heartbeat-container) {
+		--paper: linear-gradient(135deg, #fffef9d9, #f2f8efab);
+		border-color: #516f5a21;
+		background: var(--paper-grain), var(--paper);
+		box-shadow:
+			inset 0 1px #ffffffb0,
+			0 4px 14px -7px #2948351c !important;
+		transition:
+			border-color 0.24s,
+			box-shadow 0.24s;
+		&::before,
+		&::after {
+			content: none;
+		}
+	}
+
+	.card.home-art {
+		padding: 0;
+		overflow: hidden;
+		border-color: #385a461a;
+		& .art-card-img {
+			display: block;
+			object-position: 38% center;
+			border-radius: 0;
+		}
+		@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+			& .art-card-img {
+				transition: scale 650ms ease;
+			}
+			&:hover .art-card-img {
+				scale: 1.025;
+			}
+		}
+	}
+	.card.home-article,
+	.card.home-share,
+	.card.home-calendar {
+		padding: 18px 21px;
+		& > :is(h2, h3) {
+			display: flex;
+			align-items: center;
+			gap: 12px;
+			font: 600 15px/1.4 var(--book-face);
+			letter-spacing: 0.1em;
+			color: var(--color-brand);
+			&::after {
+				content: '';
+				flex: 1;
+				height: 1px;
+				background: var(--ink-rule);
+				transform-origin: left;
+				transform: scaleX(0.74);
+			}
+		}
+		& .rounded-xl {
+			border-radius: 8px;
+		}
+	}
+	.card.home-article {
+		& a > div:last-child {
+			min-width: 0;
+		}
+		& a p:last-child {
+			margin-top: 6px;
+		}
+	}
+	.home-calendar ul {
+		font-family: var(--book-face);
+		font-variant-numeric: tabular-nums;
+	}
+	.home-calendar [aria-current='date'] {
+		border: none;
+		color: #a13f2b;
+		background: none;
+		position: relative;
+		font-weight: 700;
+		&::after {
+			content: '';
+			position: absolute;
+			width: 1.9em;
+			height: 1.72em;
+			border: 1px solid #ad4637;
+			border-left-width: 2px;
+			border-radius: 49% 54% 47% 57%;
+			rotate: -14deg;
+		}
+	}
+	.card.home-filing {
+		background: radial-gradient(ellipse, #f7fbf4ed, #f7fbf4a3 48%, transparent 74%);
+		border-color: transparent;
+		box-shadow: none !important;
+	}
+	.card.home-clock {
+		--clock-gold: #ffe1a0;
+		--paper: linear-gradient(115deg, #a5cbbbc9, #edf5ebed 62%, #c1ddcebf);
+		border-color: #3c715734;
+		padding: 0;
+		overflow: hidden;
+		& svg {
+			color: #f4faf0;
+			filter: drop-shadow(0 3px 4px #204f3e29);
+		}
+		& .card-rounded {
+			background: none;
+			color: #264e41;
+			gap: 12px;
+			border-radius: inherit;
+			transition: background 180ms;
+			&:hover,
+			&:focus-visible {
+				background: #ffffff1f;
+				outline-offset: -4px;
+			}
+		}
+	}
+	.home-time {
+		text-align: center;
+		font: 500 30px/1.2 var(--font-sans);
+		letter-spacing: -0.045em;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		& small {
+			font-size: 14px;
+			letter-spacing: 0;
+		}
+		& span {
+			display: block;
+			margin-top: 7px;
+			font: 14px/1.4 var(--book-face);
+			color: #526c60;
+			letter-spacing: 0.32em;
+			text-indent: 0.32em;
+		}
+	}
+	.home-social :is(a, button) {
+		color: #294f3d;
+		border: 1px solid #3d624824;
+		background: var(--paper-grain), #fcfdf7ad;
+		border-radius: 8px;
+		box-shadow: none !important;
+	}
+	.home-settings {
+		color: var(--color-brand);
+	}
+	.home-settings path,
+	.home-github path {
+		fill: currentColor;
+	}
+	.nav-hover-pill {
+		background: #42664b14 !important;
+		border-color: transparent !important;
+	}
+	.music-progress-track {
+		height: 3px;
+	}
+	.home-write {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 9px;
+		width: 112px;
+		height: 39px;
+		color: #fffef6;
+		font: 500 14px/1 var(--font-sans);
+		letter-spacing: 0.06em;
+		border-radius: 999px;
+		background: var(--paper-grain), linear-gradient(115deg, #42755e, #22523f);
+		box-shadow:
+			inset 0 1px #ffffff40,
+			0 3px 8px #2548351a;
+		& svg {
+			color: #f6e1af;
+			transform-origin: 15% 85%;
+		}
+		& span {
+			position: relative;
+			&::after {
+				content: '';
+				position: absolute;
+				inset: auto 0 -5px;
+				height: 2px;
+				background: #efd69f;
+				clip-path: polygon(0 40%, 72% 0, 100% 60%, 18% 100%);
+				transform-origin: left;
+				transform: scaleX(0);
+			}
+		}
+		&:is(:hover, :focus-visible) {
+			box-shadow:
+				inset 0 1px #ffffff54,
+				0 4px 12px #25483530;
+			& span::after {
+				transform: scaleX(1);
+			}
+		}
+		&:active {
+			box-shadow: inset 0 2px 5px #153b3059;
+		}
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.home-write {
+			transition: box-shadow 240ms;
+			& svg {
+				transition: transform 280ms ease;
+			}
+			& span::after {
+				transition: transform 320ms ease;
+			}
+			&:is(:hover, :focus-visible) svg {
+				transform: rotate(-12deg);
+			}
+		}
+		.card:is(.home-article, .home-share, .home-calendar) > :is(h2, h3)::after {
+			transition: transform 420ms ease;
+		}
+	}
+	.card:is(.home-article, .home-share, .home-calendar):is(:hover, :focus-within) > :is(h2, h3)::after {
+		transform: scaleX(1);
+	}
+	.card.squircle:not(.home-filing, .home-profile):is(:hover, :focus-within) {
+		border-color: #45644f42;
+		box-shadow:
+			inset 0 1px #ffffff75,
+			0 8px 22px -10px #284a3838 !important;
+	}
+	@media (max-width: 639px) {
+		.home-cards .card.squircle {
+			max-width: calc(100vw - 32px);
+			position: relative;
+			inset: auto !important;
+		}
+		.home-social {
+			max-width: calc(100vw - 24px);
+			justify-content: center;
+			flex-wrap: wrap;
+		}
+	}
+}

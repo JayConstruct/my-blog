@@ -1,35 +1,42 @@
 'use client'
 
-import { useState, useRef, useEffect, useMemo } from 'react'
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
+import dynamic from 'next/dynamic'
 import Card from '@/components/card'
 import { useCenterStore } from '@/hooks/use-center'
-import { useConfigStore } from '../app/(home)/stores/config-store'
 import { CARD_SPACING } from '@/consts'
 import MusicSVG from '@/svgs/music.svg'
 import PlaySVG from '@/svgs/play.svg'
-import { HomeDraggableLayer } from '../app/(home)/home-draggable-layer'
-import { Pause } from 'lucide-react'
+import cardStyles from '@/config/card-styles.json'
+import { Pause, X, Sailboat } from 'lucide-react'
 import { usePathname } from 'next/navigation'
 import clsx from 'clsx'
+import { useReducedMotion } from 'motion/react'
+import { getActiveThemeId, useConfigStore } from '@/stores/config-store'
+import MusicSparks from './music-sparks'
 
-const MUSIC_FILES = ['/music/close-to-you.mp3']
+const track = '/music/close-to-you.mp3'
+const InkVoyage = dynamic(() => import('./ink-voyage'), { ssr: false })
 
 export default function MusicCard() {
 	const pathname = usePathname()
 	const center = useCenterStore()
-	const { cardStyles, siteContent } = useConfigStore()
 	const styles = cardStyles.musicCard
 	const hiCardStyles = cardStyles.hiCard
 	const clockCardStyles = cardStyles.clockCard
 	const calendarCardStyles = cardStyles.calendarCard
 
 	const [isPlaying, setIsPlaying] = useState(false)
-	const [currentIndex, setCurrentIndex] = useState(0)
+	const bamboo = useConfigStore(state => getActiveThemeId(state.siteContent) === 'bamboo-ink')
+	const reducedMotion = useReducedMotion()
 	const [progress, setProgress] = useState(0)
 	const audioRef = useRef<HTMLAudioElement | null>(null)
-	const currentIndexRef = useRef(0)
 
 	const isHomePage = pathname === '/'
+	const [watching, setWatching] = useState(false)
+	const exit = useCallback(() => setWatching(false), [])
+	const canWatch = bamboo && isHomePage && !reducedMotion
+	const showing = canWatch && watching
 
 	const position = useMemo(() => {
 		// If not on home page, always position at bottom-right corner when playing
@@ -42,92 +49,48 @@ export default function MusicCard() {
 
 		// Default position on home page
 		return {
-			x: styles.offsetX !== null ? center.x + styles.offsetX : center.x + CARD_SPACING + hiCardStyles.width / 2 - styles.offset,
-			y: styles.offsetY !== null ? center.y + styles.offsetY : center.y - clockCardStyles.offset + CARD_SPACING + calendarCardStyles.height + CARD_SPACING
+			x: center.x + CARD_SPACING + hiCardStyles.width / 2 - styles.offset,
+			y: center.y - clockCardStyles.offset + CARD_SPACING + calendarCardStyles.height + CARD_SPACING
 		}
-	}, [isPlaying, isHomePage, center, styles, hiCardStyles, clockCardStyles, calendarCardStyles])
+	}, [isHomePage, center, styles, hiCardStyles, clockCardStyles, calendarCardStyles])
 
 	const { x, y } = position
 
-	// Initialize audio element
 	useEffect(() => {
-		if (!audioRef.current) {
-			audioRef.current = new Audio()
-		}
-
-		const audio = audioRef.current
-
-		const updateProgress = () => {
-			if (audio.duration) {
-				setProgress((audio.currentTime / audio.duration) * 100)
-			}
-		}
-
-		const handleEnded = () => {
-			const nextIndex = (currentIndexRef.current + 1) % MUSIC_FILES.length
-			currentIndexRef.current = nextIndex
-			setCurrentIndex(nextIndex)
+		const audio = new Audio()
+		audio.preload = 'metadata'
+		audio.src = track
+		audioRef.current = audio
+		audio.onplaying = () => setIsPlaying(true)
+		audio.onpause = () => setIsPlaying(false)
+		audio.onended = () => {
 			setProgress(0)
+			setWatching(false)
 		}
-
-		const handleTimeUpdate = () => {
-			updateProgress()
+		audio.ontimeupdate = () => {
+			if (audio.duration) setProgress(audio.ended ? 0 : (audio.currentTime / audio.duration) * 100)
 		}
-
-		const handleLoadedMetadata = () => {
-			updateProgress()
-		}
-
-		audio.addEventListener('timeupdate', handleTimeUpdate)
-		audio.addEventListener('ended', handleEnded)
-		audio.addEventListener('loadedmetadata', handleLoadedMetadata)
-
 		return () => {
-			audio.removeEventListener('timeupdate', handleTimeUpdate)
-			audio.removeEventListener('ended', handleEnded)
-			audio.removeEventListener('loadedmetadata', handleLoadedMetadata)
-		}
-	}, [])
-
-	// Handle currentIndex change - load new audio
-	useEffect(() => {
-		currentIndexRef.current = currentIndex
-		if (audioRef.current) {
-			const wasPlaying = !audioRef.current.paused
-			audioRef.current.pause()
-			audioRef.current.src = MUSIC_FILES[currentIndex]
-			audioRef.current.loop = false
-			setProgress(0)
-
-			if (wasPlaying) {
-				audioRef.current.play().catch(console.error)
-			}
-		}
-	}, [currentIndex])
-
-	// Handle play/pause state change
-	useEffect(() => {
-		if (!audioRef.current) return
-
-		if (isPlaying) {
-			audioRef.current.play().catch(console.error)
-		} else {
-			audioRef.current.pause()
-		}
-	}, [isPlaying])
-
-	// Cleanup on unmount
-	useEffect(() => {
-		return () => {
-			if (audioRef.current) {
-				audioRef.current.pause()
-				audioRef.current.src = ''
-			}
+			audio.onplaying = audio.onpause = audio.onended = audio.ontimeupdate = null
+			audio.pause()
+			audio.removeAttribute('src')
+			audioRef.current = null
 		}
 	}, [])
 
 	const togglePlayPause = () => {
-		setIsPlaying(!isPlaying)
+		const audio = audioRef.current
+		if (!audio) return
+		if (!audio.paused) {
+			audio.pause()
+			return
+		}
+
+		if (!audio.currentTime || audio.ended) setWatching(true)
+		void audio.play().catch(error => {
+			setWatching(false)
+			console.error(error)
+		})
 	}
 
 	// Hide component if not on home page and not playing
@@ -136,39 +99,62 @@ export default function MusicCard() {
 	}
 
 	return (
-		<HomeDraggableLayer cardKey='musicCard' x={x} y={y} width={styles.width} height={styles.height}>
-			<Card order={styles.order} width={styles.width} height={styles.height} x={x} y={y} className={clsx('flex items-center gap-3', !isHomePage && 'fixed')}>
-				{siteContent.enableChristmas && (
-					<>
-						<img
-							src='/images/christmas/snow-10.webp'
-							alt='Christmas decoration'
-							className='pointer-events-none absolute'
-							style={{ width: 120, left: -8, top: -12, opacity: 0.8 }}
-						/>
-						<img
-							src='/images/christmas/snow-11.webp'
-							alt='Christmas decoration'
-							className='pointer-events-none absolute'
-							style={{ width: 80, right: -10, top: -12, opacity: 0.8 }}
-						/>
-					</>
-				)}
-
+		<>
+			{showing && <InkVoyage audio={audioRef} onExit={exit} />}
+			<Card
+				order={styles.order}
+				width={styles.width}
+				height={styles.height}
+				x={x}
+				y={y}
+				className={clsx('home-music flex items-center gap-3', !isHomePage && 'fixed')}>
 				<MusicSVG className='h-8 w-8' />
 
-				<div className='flex-1'>
-					<div className='text-secondary text-sm'>Close To You</div>
+				<div className='min-w-0 flex-1' title='Close To You'>
+					<div className='text-secondary truncate text-sm leading-tight italic'>Close To You</div>
 
-					<div className='mt-1 h-2 rounded-full bg-white/60'>
-						<div className='bg-linear h-full rounded-full transition-all duration-300' style={{ width: `${progress}%` }} />
+					<div className='music-progress-track relative mt-1 h-2 rounded-full bg-white/60'>
+						<div className='bg-linear relative h-full rounded-full transition-all duration-300' style={{ width: `${progress}%` }}>
+							{bamboo && isPlaying && !reducedMotion && !showing && <MusicSparks />}
+						</div>
+						{canWatch && (
+							<input
+								type='range'
+								aria-label='歌曲进度'
+								min={0}
+								max={100}
+								step={0.1}
+								value={progress}
+								className='absolute inset-x-0 -top-1 h-4 w-full cursor-pointer opacity-0 focus-visible:opacity-100'
+								onChange={event => {
+									const audio = audioRef.current
+									if (!audio?.duration) return
+									const value = event.currentTarget.valueAsNumber
+									audio.currentTime = (audio.duration * value) / 100
+									setProgress(value)
+								}}
+							/>
+						)}
 					</div>
 				</div>
 
-				<button onClick={togglePlayPause} className='flex h-10 w-10 items-center justify-center rounded-full bg-white transition-opacity hover:opacity-80'>
+				<button
+					aria-label={isPlaying ? '暂停音乐' : '播放音乐'}
+					onClick={togglePlayPause}
+					className='music-play-btn flex h-10 w-10 items-center justify-center rounded-full bg-white transition-all hover:opacity-85'>
 					{isPlaying ? <Pause className='text-brand h-4 w-4' /> : <PlaySVG className='text-brand ml-1 h-4 w-4' />}
 				</button>
+				{canWatch && (showing || isPlaying || progress > 0) && (
+					<button
+						type='button'
+						className={clsx('text-brand cursor-pointer p-1', showing && 'voyage-close hidden')}
+						aria-label={showing ? '收起画卷' : '展开画卷'}
+						title={showing ? '收起画卷，继续听歌' : '展开画卷'}
+						onClick={() => setWatching(!watching)}>
+						{showing ? <X size={16} /> : <Sailboat size={16} />}
+					</button>
+				)}
 			</Card>
-		</HomeDraggableLayer>
+		</>
 	)
 }

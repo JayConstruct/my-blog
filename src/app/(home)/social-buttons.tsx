@@ -1,7 +1,7 @@
 import { useCenterStore } from '@/hooks/use-center'
 import GithubSVG from '@/svgs/github.svg'
 import { ANIMATION_DELAY, CARD_SPACING } from '@/consts'
-import { useConfigStore } from './stores/config-store'
+import { getActiveThemeId, useConfigStore } from '@/stores/config-store'
 import JuejinSVG from '@/svgs/juejin.svg'
 import EmailSVG from '@/svgs/email.svg'
 import XSVG from '@/svgs/x.svg'
@@ -11,16 +11,16 @@ import FacebookSVG from '@/svgs/facebook.svg'
 import TiktokSVG from '@/svgs/tiktok.svg'
 import InstagramSVG from '@/svgs/instagram.svg'
 import WeiboSVG from '@/svgs/weibo.svg'
-import XiaohongshuSVG from '@/svgs/小红书.svg'
-import ZhihuSVG from '@/svgs/知乎.svg'
-import BilibiliSVG from '@/svgs/哔哩哔哩.svg'
+import XiaohongshuSVG from '@/svgs/xiaohongshu.svg'
+import ZhihuSVG from '@/svgs/zhihu.svg'
+import BilibiliSVG from '@/svgs/bilibili.svg'
 import QqSVG from '@/svgs/qq.svg'
 import { motion, AnimatePresence } from 'motion/react'
 import { useEffect, useState, useMemo, useRef } from 'react'
 import type React from 'react'
 import { toast } from 'sonner'
 import { useSize } from '@/hooks/use-size'
-import { HomeDraggableLayer } from './home-draggable-layer'
+import cardStyles from '@/config/card-styles.json'
 import { createPortal } from 'react-dom'
 
 type SocialButtonType =
@@ -50,7 +50,8 @@ interface SocialButtonConfig {
 
 export default function SocialButtons() {
 	const center = useCenterStore()
-	const { cardStyles, siteContent } = useConfigStore()
+	const { siteContent } = useConfigStore()
+	const bamboo = getActiveThemeId(siteContent) === 'bamboo-ink'
 	const { maxSM, init } = useSize()
 	const styles = cardStyles.socialButtons
 	const hiCardStyles = cardStyles.hiCard
@@ -68,6 +69,7 @@ export default function SocialButtons() {
 	const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({})
 
 	useEffect(() => {
+		if (bamboo) return
 		const baseDelay = order * ANIMATION_DELAY * 1000
 
 		sortedButtons.forEach((button, index) => {
@@ -80,7 +82,7 @@ export default function SocialButtons() {
 		setTimeout(() => {
 			setShowStates(prev => ({ ...prev, container: true }))
 		}, baseDelay)
-	}, [order, delay, sortedButtons])
+	}, [order, delay, sortedButtons, bamboo])
 
 	useEffect(() => {
 		const handleClickOutside = (e: MouseEvent) => {
@@ -104,10 +106,10 @@ export default function SocialButtons() {
 		}
 	}, [openDropdowns])
 
-	const x = styles.offsetX !== null ? center.x + styles.offsetX : center.x + hiCardStyles.width / 2 - styles.width
-	const y = styles.offsetY !== null ? center.y + styles.offsetY : center.y + hiCardStyles.height / 2 + CARD_SPACING
+	const x = center.x + hiCardStyles.width / 2 - styles.width
+	const y = center.y + hiCardStyles.height / 2 + CARD_SPACING
 
-	if (!showStates.container) return null
+	if (bamboo ? !init : !showStates.container) return null
 
 	const iconMap: Record<SocialButtonType, React.ComponentType<{ className?: string }>> = {
 		github: GithubSVG,
@@ -128,10 +130,10 @@ export default function SocialButtons() {
 	}
 
 	const renderButton = (button: SocialButtonConfig) => {
-		if (!showStates[button.id]) return null
+		if (!bamboo && !showStates[button.id]) return null
 
 		const commonProps = {
-			initial: { opacity: 0, scale: 0.6 } as const,
+			initial: bamboo ? (false as const) : { opacity: 0, scale: 0.6 },
 			animate: { opacity: 1, scale: 1 } as const,
 			whileHover: { scale: 1.05 } as const,
 			whileTap: { scale: 0.95 } as const
@@ -150,7 +152,7 @@ export default function SocialButtons() {
 					{...commonProps}
 					className={`font-averia flex items-center gap-2 rounded-xl border bg-[#070707] text-xl text-white ${!hasLabel ? 'p-1.5' : 'px-3 py-1.5'}`}
 					style={{ boxShadow: ' inset 0 0 12px rgba(255, 255, 255, 0.4)' }}>
-					<Icon className={'size-8'} />
+					<Icon className='home-github size-8' />
 					{hasLabel && button.label}
 				</motion.a>
 			)
@@ -259,12 +261,10 @@ export default function SocialButtons() {
 	}
 
 	return (
-		<HomeDraggableLayer cardKey='socialButtons' x={x} y={y} width={styles.width} height={styles.height}>
-			<motion.div className='absolute max-sm:static' animate={{ left: x, top: y }} initial={{ left: x, top: y }}>
-				<div className='absolute top-0 left-0 flex flex-row-reverse items-center gap-3 max-sm:static' style={{ width: styles.width }}>
-					{sortedButtons.map(button => renderButton(button))}
-				</div>
-			</motion.div>
-		</HomeDraggableLayer>
+		<motion.div className='absolute max-sm:static' animate={{ left: x, top: y }} initial={{ left: x, top: y }}>
+			<div className='home-social absolute top-0 left-0 flex flex-row-reverse items-center gap-3 max-sm:static' style={{ width: styles.width }}>
+				{sortedButtons.map(button => renderButton(button))}
+			</div>
+		</motion.div>
 	)
 }
