@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { resolveObjectURL } from 'node:buffer'
 import { importImage, resultName } from '../src/app/image-crypto/image-io.ts'
+import { reduceArtifacts } from '../src/app/image-crypto/reduce-artifacts.ts'
 import { GilbertAlgo } from '../src/lib/crypto/gilbert.ts'
 import { BlockShuffleAlgo } from '../src/lib/crypto/block-shuffle.ts'
 
@@ -35,7 +36,7 @@ test('PNG 文件头优先于文件名和 MIME，解码失败后仍能导入下�
 	for (const url of urls) assert.equal(resolveObjectURL(url), undefined)
 })
 
-test('透明度和边缘像素可以还原，包括宽高不能整除宫格等级的图片', t => {
+function installImageData(t) {
 	const original = globalThis.ImageData
 	t.after(() => {
 		globalThis.ImageData = original
@@ -47,7 +48,38 @@ test('透明度和边缘像素可以还原，包括宽高不能整除宫格等�
 			this.data = new Uint8ClampedArray(width * height * 4)
 		}
 	}
+}
 
+test('经典小番茄默认模式与手算的 4×3 像素序列兼容', t => {
+	installImageData(t)
+	// 依照公开网页版的遍历方向和取整规则，12 个位置沿曲线循环移动 7 位。
+	// https://github.com/iris10086/pic-scramble/blob/f85ba3d88860c9a63dd6017c4af6d35914d6e253/index.html#L107-L228
+	const original = new ImageData(4, 3)
+	const scrambled = new ImageData(4, 3)
+	const order = [9, 10, 4, 8, 7, 11, 5, 1, 6, 2, 3, 0]
+	for (let i = 0; i < order.length; i++) {
+		original.data.set([i, 2 * i, 3 * i, 255], 4 * i)
+		const value = order[i]
+		scrambled.data.set([value, 2 * value, 3 * value, 255], 4 * i)
+	}
+	assert.deepEqual(GilbertAlgo.process(scrambled, 'decrypt').data, original.data)
+	assert.deepEqual(GilbertAlgo.process(original, 'encrypt').data, scrambled.data)
+})
+
+test('降噪减弱平坦区域的色差，同时保留明显边界和半透明像素', t => {
+	installImageData(t)
+	const pixels = new ImageData(6, 1)
+	const colors = [32, 45, 32, 235, 235, 0]
+	for (const [i, v] of colors.entries()) pixels.data.set([v, v, v, i === 5 ? 128 : 255], 4 * i)
+	const before = pixels.data.slice()
+	reduceArtifacts(pixels)
+	assert.ok(pixels.data[4] < 45 && pixels.data[4] > 32)
+	assert.ok(pixels.data[8] < 40)
+	assert.deepEqual(pixels.data.slice(12), before.slice(12))
+})
+
+test('透明度和边缘像素可以还原，包括宽高不能整除宫格等级的图片', t => {
+	installImageData(t)
 	const width = 17
 	const height = 13
 	const canvas = new ImageData(width, height)

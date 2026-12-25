@@ -7,6 +7,7 @@ import { DialogModal } from '@/components/dialog-modal'
 import { GilbertAlgo } from '@/lib/crypto/gilbert'
 import { BlockShuffleAlgo } from '@/lib/crypto/block-shuffle'
 import { downloadBlob, encodeImage, importImage, loadImage, resultName } from './image-io'
+import { reduceArtifacts } from './reduce-artifacts'
 import { formatBytes } from '../image-toolbox/utils'
 import JSZip from 'jszip'
 import { toast } from 'sonner'
@@ -30,7 +31,7 @@ interface ImageItem {
 	width: number
 	height: number
 	status: 'idle' | 'processing' | 'done' | 'error'
-	result?: { blob: Blob; algo: AlgoType; mode: Mode }
+	result?: { blob: Blob; algo: AlgoType; mode: Mode; original?: Blob }
 	error?: string
 }
 
@@ -49,8 +50,7 @@ function BlobImage({ source, ...props }: { source: Blob; alt: string; className:
 	return <img ref={ref} {...props} />
 }
 
-async function processImage(item: ImageItem, mode: Mode, { algo, blockLevel, blockKey }: ProcessingOptions) {
-	const { source, width, height } = item
+async function drawSource(source: Blob, width: number, height: number) {
 	const image = await loadImage(source)
 	const canvas = document.createElement('canvas')
 	canvas.width = width
@@ -58,14 +58,19 @@ async function processImage(item: ImageItem, mode: Mode, { algo, blockLevel, blo
 	const ctx = canvas.getContext('2d', { willReadFrequently: true })
 	if (!ctx) throw new Error('无法初始化画布')
 	ctx.drawImage(image, 0, 0)
+	return ctx
+}
 
+async function processImage(item: ImageItem, mode: Mode, { algo, blockLevel, blockKey }: ProcessingOptions) {
+	const { source, width, height } = item
+	const ctx = await drawSource(source, width, height)
 	if (algo === 'gilbert') {
 		ctx.putImageData(GilbertAlgo.process(ctx.getImageData(0, 0, width, height), mode), 0, 0)
 	} else {
 		BlockShuffleAlgo.process(ctx, width, height, blockLevel, blockKey, mode)
 	}
 
-	return encodeImage(canvas, source.type === 'image/png' ? 'image/png' : 'image/jpeg')
+	return encodeImage(ctx.canvas, algo === 'gilbert' || source.type === 'image/png' ? 'image/png' : 'image/jpeg')
 }
 
 export default function Page() {
@@ -108,6 +113,27 @@ export default function Page() {
 		}
 		if (failed) toast.error(`${failed} 张图片处理失败，请查看图片旁的提示`)
 		else toast.success(mode === 'encrypt' ? '加密完成' : '解密完成')
+	}
+
+	const toggleDenoise = async ({ id, result, width, height }: ImageItem) => {
+		if (!result || isProcessing || result.algo !== 'gilbert' || result.mode !== 'decrypt') return
+		const replace = (blob: Blob, original?: Blob) => {
+			setImages(prev => prev.map(item => (item.id === id ? { ...item, result: { ...result, blob, original } } : item)))
+		}
+		if (result.original) return replace(result.original)
+
+		setIsProcessing(true)
+		try {
+			const ctx = await drawSource(result.blob, width, height)
+			const pixels = ctx.getImageData(0, 0, width, height)
+			reduceArtifacts(pixels)
+			ctx.putImageData(pixels, 0, 0)
+			replace(await encodeImage(ctx.canvas, 'image/png'), result.blob)
+		} catch {
+			toast.error('降噪失败，已保留原始解密结果')
+		} finally {
+			setIsProcessing(false)
+		}
 	}
 
 	const handleResetAll = () => {
@@ -220,7 +246,7 @@ export default function Page() {
 					</div>
 					<div>
 						<p className='text-base font-medium'>{isImporting ? '正在读取图片…' : isProcessing ? '正在处理图片…' : '点击或拖拽图片'}</p>
-						<p className='text-secondary text-xs'>PNG 保留透明度，HEIC / HEIF 在本机转为 PNG，其他常见图片导出为 JPG</p>
+						<p className='text-secondary text-xs'>支持 PNG、JPG、HEIC / HEIF 等格式，图片仅在本机处理</p>
 					</div>
 				</motion.label>
 				{importErrors.length > 0 && (
@@ -265,7 +291,7 @@ export default function Page() {
 								<p className='mt-2 flex min-h-[1.5em] flex-wrap items-center gap-1 text-xs text-slate-500'>
 									{algo === 'gilbert' ? (
 										<>
-											基于 Gilbert 空间填充曲线打乱像素，效果类似噪声。
+											兼容经典小番茄默认模式，导出为 PNG。请用原尺寸文件，避免压缩、缩放或裁剪。
 											<a
 												href='https://xfqtphx.netlify.app/'
 												target='_blank'
@@ -290,6 +316,9 @@ export default function Page() {
 									)}
 								</p>
 							</div>
+							{algo === 'gilbert' && (
+								<p className='mt-1 text-xs leading-relaxed text-slate-500'>解密后仍有颗粒？可在结果图上点「减轻色块」。细节可能变柔和，下载以当前预览为准。</p>
+							)}
 							{algo === 'block' && (
 								<div className='animate-in fade-in slide-in-from-top-2 flex flex-wrap items-center gap-4'>
 									<div className='flex items-center gap-2'>
@@ -379,7 +408,21 @@ export default function Page() {
 									<div
 										className={`group/img relative min-h-[200px] flex-1 overflow-hidden rounded-2xl border border-slate-100 bg-slate-100/50 transition-all ${isDone ? 'cursor-zoom-in' : ''}`}
 										onClick={() => isDone && setPreviewTarget({ index, type: 'result' })}>
-										<span className='bg-brand/80 absolute top-3 left-3 z-10 rounded-md px-2 py-1 text-[10px] font-bold text-white backdrop-blur'>结果</span>
+										<span className='bg-brand/80 absolute top-3 left-3 z-10 rounded-md px-2 py-1 text-[10px] font-bold text-white backdrop-blur'>
+											{result?.original ? '已降噪' : '结果'}
+										</span>
+										{result?.algo === 'gilbert' && result.mode === 'decrypt' && (
+											<button
+												type='button'
+												disabled={isProcessing || isImporting}
+												onClick={event => {
+													event.stopPropagation()
+													void toggleDenoise(item)
+												}}
+												className='absolute top-3 right-3 z-10 rounded-full bg-black/65 px-3 py-1.5 text-xs text-white backdrop-blur transition hover:bg-black/80 disabled:opacity-50'>
+												{result.original ? '撤销降噪' : '减轻色块'}
+											</button>
+										)}
 										{isDone ? (
 											<BlobImage
 												source={result.blob}
@@ -475,7 +518,9 @@ export default function Page() {
 				<DialogModal open={true} onClose={() => setPreviewTarget(null)} className='w-full max-w-5xl'>
 					<div className='flex flex-col items-center p-2 outline-none' onClick={() => setPreviewTarget(null)}>
 						<div className='mb-2 text-center'>
-							<h3 className='text-lg font-semibold text-slate-800'>{previewTarget.type === 'original' ? '原始图片' : '处理结果'}</h3>
+							<h3 className='text-lg font-semibold text-slate-800'>
+								{previewTarget.type === 'original' ? '原始图片' : previewItem.result?.original ? '处理结果 · 已降噪' : '处理结果'}
+							</h3>
 							<p className='text-secondary mt-0.5 text-xs'>
 								{previewTarget.type === 'original' ? `${previewItem.width} × ${previewItem.height} px` : `文件大小: ${formatBytes(previewBlob.size)}`}
 							</p>
