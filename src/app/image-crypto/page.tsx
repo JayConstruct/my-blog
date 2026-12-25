@@ -206,7 +206,7 @@ export default function Page() {
 					className={`group hover:border-brand/20 card relative flex cursor-pointer flex-col items-center justify-center gap-3 text-center transition-colors hover:bg-white/80 ${isDragging ? 'border-brand bg-white' : ''}`}>
 					<input
 						type='file'
-						accept='image/*,.png'
+						accept='image/*,.png,.heic,.heif'
 						multiple
 						disabled={isImporting || isProcessing}
 						className='hidden'
@@ -220,7 +220,7 @@ export default function Page() {
 					</div>
 					<div>
 						<p className='text-base font-medium'>{isImporting ? '正在读取图片…' : isProcessing ? '正在处理图片…' : '点击或拖拽图片'}</p>
-						<p className='text-secondary text-xs'>PNG 保留透明度并导出为 PNG，其他常见图片导出为 JPG</p>
+						<p className='text-secondary text-xs'>PNG 保留透明度，HEIC / HEIF 在本机转为 PNG，其他常见图片导出为 JPG</p>
 					</div>
 				</motion.label>
 				{importErrors.length > 0 && (

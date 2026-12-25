@@ -56,6 +56,9 @@ importers:
       dayjs:
         specifier: ^1.11.18
         version: 1.11.18
+      heic-to:
+        specifier: 1.6.7
+        version: 1.6.7
       html-react-parser:
         specifier: ^5.2.8
         version: 5.2.8(@types/react@19.2.2)(react@19.2.1)
@@ -3209,6 +3212,9 @@ packages:
 
   hast-util-whitespace@3.0.0:
     resolution: {integrity: sha512-88JUN06ipLwsnv+dVn+OIYOvAuvBMy/Qoi6O7mQHxdPXpjy+Cd6xRkWwux7DKO+4sYILtLBRIKgsdpS2gQc7qw==}
+
+  heic-to@1.6.7:
+    resolution: {integrity: sha512-GCPYNl86u6eZ7mr2aa+uQB+PrQOVKSBYfH8esovr8kh2c6EYQSDYIJ6uhXSmM2hPC8PdBVJ/Trn0jnfM9H9gvg==}
 
   html-dom-parser@5.1.1:
     resolution: {integrity: sha512-+o4Y4Z0CLuyemeccvGN4bAO20aauB2N9tFEAep5x4OW34kV4PTarBHm6RL02afYt2BMKcr0D2Agep8S3nJPIBg==}
@@ -8412,6 +8418,8 @@ snapshots:
   hast-util-whitespace@3.0.0:
     dependencies:
       '@types/hast': 3.0.4
+
+  heic-to@1.6.7: {}
 
   html-dom-parser@5.1.1:
     dependencies:

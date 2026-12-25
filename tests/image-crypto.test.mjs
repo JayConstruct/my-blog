@@ -77,3 +77,38 @@ test('透明度和边缘像素可以还原，包括宽高不能整除宫格等�
 	BlockShuffleAlgo.process(ctx, width, height, 5, 'demo', 'decrypt')
 	assert.deepEqual(canvas.data, before)
 })
+
+test('后缀和 MIME 都是 PNG 的 HEIC 按文件头读取，兼容品牌 mif1 不影响 AVIF', async t => {
+	const originalImage = globalThis.Image
+	const originalDocument = globalThis.document
+	t.after(() => {
+		globalThis.Image = originalImage
+		globalThis.document = originalDocument
+	})
+	const types = []
+	globalThis.Image = class {
+		naturalWidth = 20
+		naturalHeight = 15
+		set src(url) {
+			types.push(resolveObjectURL(url).type)
+			this.onload()
+		}
+	}
+	globalThis.document = {
+		createElement: () => ({
+			getContext: () => ({ drawImage() {} }),
+			toBlob: (done, type) => done(new Blob([], { type }))
+		})
+	}
+
+	const ftyp = (major, compatible) => new Uint8Array([0, 0, 0, 20, ...Buffer.from('ftyp' + major), 0, 0, 0, 0, ...Buffer.from(compatible)])
+	for (const header of [ftyp('heic', 'mif1'), ftyp('mif1', 'heic')]) {
+		const { source, width, height } = await importImage(new File([header], 'photo.png', { type: 'image/png' }))
+		assert.equal(types.pop(), 'image/heic')
+		assert.equal(source.type, 'image/png')
+		assert.deepEqual([width, height], [20, 15])
+	}
+	const avif = new File([ftyp('avif', 'mif1')], 'photo.avif', { type: 'image/avif' })
+	assert.equal((await importImage(avif)).source, avif)
+	assert.equal(types.pop(), 'image/avif')
+})
