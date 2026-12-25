@@ -6,6 +6,8 @@ import { ANIMATION_DELAY, INIT_DELAY } from '@/consts'
 import { DialogModal } from '@/components/dialog-modal'
 import { GilbertAlgo } from '@/lib/crypto/gilbert'
 import { BlockShuffleAlgo } from '@/lib/crypto/block-shuffle'
+import { downloadBlob, encodeImage, importImage, loadImage, resultName } from './image-io'
+import { formatBytes } from '../image-toolbox/utils'
 import JSZip from 'jszip'
 import { toast } from 'sonner'
 import { Lock, Unlock, Download, Trash2, ArrowRight, RefreshCw, ArrowLeftRight, RotateCcw, ExternalLink } from 'lucide-react'
@@ -19,17 +21,17 @@ interface ProcessingOptions {
 	blockKey: string
 }
 
+type Mode = 'encrypt' | 'decrypt'
+
 interface ImageItem {
-	id: string
+	id: number
 	file: File
-	preview: string
+	source: Blob
 	width: number
 	height: number
-	resultPreview?: string
-	resultBlob?: Blob
 	status: 'idle' | 'processing' | 'done' | 'error'
-	usedAlgo?: AlgoType
-	lastMode?: 'encrypt' | 'decrypt'
+	result?: { blob: Blob; algo: AlgoType; mode: Mode }
+	error?: string
 }
 
 type PreviewTarget = {
@@ -37,294 +39,308 @@ type PreviewTarget = {
 	type: 'original' | 'result'
 } | null
 
-function formatBytes(bytes: number) {
-	if (bytes < 1024) return `${bytes.toFixed(0)} B`
-	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-	return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+function BlobImage({ source, ...props }: { source: Blob; alt: string; className: string }) {
+	const ref = useRef<HTMLImageElement>(null)
+	useEffect(() => {
+		const url = URL.createObjectURL(source)
+		if (ref.current) ref.current.src = url
+		return () => URL.revokeObjectURL(url)
+	}, [source])
+	return <img ref={ref} {...props} />
+}
+
+async function processImage(item: ImageItem, mode: Mode, { algo, blockLevel, blockKey }: ProcessingOptions) {
+	const { source, width, height } = item
+	const image = await loadImage(source)
+	const canvas = document.createElement('canvas')
+	canvas.width = width
+	canvas.height = height
+	const ctx = canvas.getContext('2d', { willReadFrequently: true })
+	if (!ctx) throw new Error('无法初始化画布')
+	ctx.drawImage(image, 0, 0)
+
+	if (algo === 'gilbert') {
+		ctx.putImageData(GilbertAlgo.process(ctx.getImageData(0, 0, width, height), mode), 0, 0)
+	} else {
+		BlockShuffleAlgo.process(ctx, width, height, blockLevel, blockKey, mode)
+	}
+
+	return encodeImage(canvas, source.type === 'image/png' ? 'image/png' : 'image/jpeg')
 }
 
 export default function Page() {
-	// 状态
 	const [images, setImages] = useState<ImageItem[]>([])
 	const [algo, setAlgo] = useState<AlgoType>('gilbert')
 	const [blockLevel, setBlockLevel] = useState(40)
 	const [blockKey, setBlockKey] = useState('tool.hadsky.com')
 	const [isProcessing, setIsProcessing] = useState(false)
-	
+	const [importErrors, setImportErrors] = useState<string[]>([])
+	const [isImporting, setIsImporting] = useState(false)
+	const nextId = useRef(0)
 	const [previewTarget, setPreviewTarget] = useState<PreviewTarget>(null)
-	
 	const [isDragging, setIsDragging] = useState(false)
 	const dragCounterRef = useRef(0)
 	const hasImages = images.length > 0
-	const hasProcessed = images.some(item => item.status === 'done')
+	const hasProcessed = images.some(item => item.result)
+	const previewItem = previewTarget && images[previewTarget.index]
+	const previewBlob = previewTarget?.type === 'original' ? previewItem?.source : previewItem?.result?.blob
 
-	// 核心处理逻辑
-	const processImage = async (item: ImageItem, mode: 'encrypt' | 'decrypt', options: ProcessingOptions) => {
-		return new Promise<ImageItem>((resolve) => {
-			setTimeout(() => {
-				try {
-					const canvas = document.createElement('canvas')
-					const ctx = canvas.getContext('2d', { willReadFrequently: true })
-					if (!ctx) throw new Error('Canvas init failed')
-
-					const img = new Image()
-					img.src = item.preview
-					
-					img.onload = () => {
-						canvas.width = img.width
-						canvas.height = img.height
-						ctx.drawImage(img, 0, 0)
-
-						if (options.algo === 'gilbert') {
-							const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-							const resultData = GilbertAlgo.process(imageData, mode)
-							ctx.putImageData(resultData, 0, 0)
-						} else {
-							BlockShuffleAlgo.process(ctx, canvas.width, canvas.height, options.blockLevel, options.blockKey, mode)
-						}
-
-						canvas.toBlob(blob => {
-							if (blob) {
-								const resultUrl = URL.createObjectURL(blob)
-								if (item.resultPreview) URL.revokeObjectURL(item.resultPreview)
-								resolve({
-									...item,
-									status: 'done',
-									resultBlob: blob,
-									resultPreview: resultUrl,
-									usedAlgo: options.algo,
-									lastMode: mode
-								})
-							} else {
-								resolve({ ...item, status: 'error' })
-							}
-						}, 'image/jpeg', 0.95)
-					}
-					
-					img.onerror = () => resolve({ ...item, status: 'error' })
-				} catch (e) {
-					console.error(e)
-					resolve({ ...item, status: 'error' })
-				}
-			}, 50)
-		})
-	}
-
-	// 批量处理
-	const handleRunAll = async (mode: 'encrypt' | 'decrypt') => {
-		if (!hasImages || isProcessing) return
+	const run = async (queue: ImageItem[], mode: Mode, selectedAlgo = algo) => {
+		if (!queue.length || isProcessing || isImporting) return
 		setIsProcessing(true)
-		const options: ProcessingOptions = { algo, blockLevel, blockKey }
-		const queue = [...images]
-		const results = []
-		for (const item of queue) {
-			setImages(prev => prev.map(p => p.id === item.id ? { ...p, status: 'processing' } : p))
-			const res = await processImage(item, mode, options)
-			results.push(res)
-			setImages(prev => prev.map(p => p.id === item.id ? res : p))
-		}
-		setIsProcessing(false)
-		toast.success(mode === 'encrypt' ? '全部加密完成' : '全部解密完成')
-	}
-
-	// 单个处理
-	const handleRunSingle = async (index: number, mode: 'encrypt' | 'decrypt') => {
-		const item = images[index]
-		if (item.status === 'processing') return
-		setImages(prev => prev.map((p, i) => i === index ? { ...p, status: 'processing' } : p))
-		const res = await processImage(item, mode, { algo, blockLevel, blockKey })
-		setImages(prev => prev.map((p, i) => i === index ? res : p))
-	}
-
-	// 切换算法
-	const handleSwitchAlgo = async (index: number) => {
-		const item = images[index]
-		if (item.status !== 'done' || !item.usedAlgo || !item.lastMode) return
-		const nextAlgo: AlgoType = item.usedAlgo === 'gilbert' ? 'block' : 'gilbert'
-		setImages(prev => prev.map((p, i) => i === index ? { ...p, status: 'processing' } : p))
-		const res = await processImage(item, item.lastMode, { algo: nextAlgo, blockLevel, blockKey })
-		setImages(prev => prev.map((p, i) => i === index ? res : p))
-		toast.success(`已切换为 ${nextAlgo === 'gilbert' ? '像素混淆' : '宫格拼图'}`)
-	}
-
-	// 全部还原
-	const handleResetAll = useCallback(() => {
-		setImages(prev => prev.map(item => {
-			if (item.resultPreview) URL.revokeObjectURL(item.resultPreview)
-			return {
-				...item,
-				status: 'idle',
-				resultPreview: undefined,
-				resultBlob: undefined,
-				usedAlgo: undefined,
-				lastMode: undefined
+		let failed = 0
+		try {
+			for (const item of queue) {
+				const update = (changes: Partial<ImageItem>) => {
+					setImages(prev => prev.map(image => (image.id === item.id ? { ...image, ...changes } : image)))
+				}
+				update({ status: 'processing', result: undefined, error: undefined })
+				try {
+					const blob = await processImage(item, mode, { algo: selectedAlgo, blockLevel, blockKey })
+					update({ status: 'done', result: { blob, algo: selectedAlgo, mode } })
+				} catch (error) {
+					failed++
+					update({ status: 'error', error: error instanceof Error ? error.message : '处理失败' })
+				}
 			}
-		}))
-		toast.success('已重置所有图片状态')
-	}, [])
+		} finally {
+			setIsProcessing(false)
+		}
+		if (failed) toast.error(`${failed} 张图片处理失败，请查看图片旁的提示`)
+		else toast.success(mode === 'encrypt' ? '加密完成' : '解密完成')
+	}
 
-	// 文件处理...
-	const handleFiles = useCallback(async (fileList: FileList | null) => {
-		if (!fileList?.length) return
-		const files = Array.from(fileList).filter(file => file.type.startsWith('image/'))
-		if (!files.length) return
-		const nextItems = await Promise.all(
-			files.map(async file => {
-				const preview = URL.createObjectURL(file)
-				const bitmap = await createImageBitmap(file)
-				return {
-					id: Math.random().toString(36).slice(2),
-					file,
-					preview,
-					width: bitmap.width,
-					height: bitmap.height,
-					status: 'idle'
-				} as ImageItem
-			})
-		)
-		setImages(prev => [...prev, ...nextItems])
-	}, [])
+	const handleResetAll = () => {
+		setImages(prev => prev.map(item => ({ ...item, status: 'idle', result: undefined, error: undefined })))
+	}
+
+	const handleFiles = useCallback(
+		async (fileList: FileList | null) => {
+			if (!fileList?.length) return
+			if (isImporting || isProcessing) {
+				toast.error('请等当前图片处理完成后再添加')
+				return
+			}
+			const files = Array.from(fileList)
+			setIsImporting(true)
+			setImportErrors([])
+			const errors: string[] = []
+			try {
+				// 逐张读取，避免多张大图同时解码占满内存。
+				for (const file of files) {
+					try {
+						const image = await importImage(file)
+						const item: ImageItem = { ...image, id: nextId.current++, file, status: 'idle' }
+						setImages(prev => [...prev, item])
+					} catch (error) {
+						errors.push(`${file.name} · ${error instanceof Error ? error.message : '读取失败，请重新选择文件'}`)
+					}
+				}
+				setImportErrors(errors)
+				if (errors.length) toast.error(`${errors.length} 个文件未能导入`)
+			} finally {
+				setIsImporting(false)
+			}
+		},
+		[isImporting, isProcessing]
+	)
 
 	const handleDragEnter = useCallback((event: DragEvent<HTMLLabelElement>) => {
-		event.preventDefault(); event.stopPropagation(); dragCounterRef.current += 1; setIsDragging(true)
+		event.preventDefault()
+		event.stopPropagation()
+		dragCounterRef.current += 1
+		setIsDragging(true)
 	}, [])
 	const handleDragOver = useCallback((event: DragEvent<HTMLLabelElement>) => {
-		event.preventDefault(); event.stopPropagation()
+		event.preventDefault()
+		event.stopPropagation()
 	}, [])
 	const handleDragLeave = useCallback((event: DragEvent<HTMLLabelElement>) => {
-		event.preventDefault(); event.stopPropagation(); dragCounterRef.current = Math.max(0, dragCounterRef.current - 1)
+		event.preventDefault()
+		event.stopPropagation()
+		dragCounterRef.current = Math.max(0, dragCounterRef.current - 1)
 		if (dragCounterRef.current === 0) setIsDragging(false)
 	}, [])
-	const handleDrop = useCallback((event: DragEvent<HTMLLabelElement>) => {
-		event.preventDefault(); event.stopPropagation(); setIsDragging(false); dragCounterRef.current = 0
-		handleFiles(event.dataTransfer?.files ?? null)
-	}, [handleFiles])
+	const handleDrop = useCallback(
+		(event: DragEvent<HTMLLabelElement>) => {
+			event.preventDefault()
+			event.stopPropagation()
+			setIsDragging(false)
+			dragCounterRef.current = 0
+			handleFiles(event.dataTransfer?.files ?? null)
+		},
+		[handleFiles]
+	)
 
-	const handleRemove = useCallback((index: number) => {
-		setImages(prev => {
-			const next = [...prev]
-			const removed = next.splice(index, 1)[0]
-			if (removed) {
-				URL.revokeObjectURL(removed.preview)
-				if (removed.resultPreview) URL.revokeObjectURL(removed.resultPreview)
-			}
-			return next
-		})
-	}, [])
-
-	const handleDownload = useCallback((index: number) => {
-		const target = images[index]
-		if (!target?.resultPreview) return
-		const link = document.createElement('a')
-		const ext = target.usedAlgo === 'gilbert' ? 'pixel' : 'block'
-		const baseName = target.file.name.replace(/\.[^.]+$/, '')
-		link.href = target.resultPreview
-		link.download = `${baseName}_${ext}.jpg`
-		document.body.appendChild(link)
-		link.click(); link.remove()
-	}, [images])
-
-	const handleDownloadAll = useCallback(async () => {
-		const processed = images.filter(i => i.status === 'done' && i.resultBlob)
-		if (processed.length === 0) return
+	const handleDownloadAll = async () => {
 		const zip = new JSZip()
-		const folder = zip.folder("encrypted_images")
-		processed.forEach((item, idx) => {
-			const ext = item.usedAlgo === 'gilbert' ? 'pixel' : 'block'
-			const name = item.file.name.replace(/\.[^/.]+$/, "")
-			folder?.file(`${name}_${ext}_${idx}.jpg`, item.resultBlob!)
-		})
-		const content = await zip.generateAsync({ type: "blob" })
-		const link = document.createElement('a')
-		link.href = URL.createObjectURL(content)
-		link.download = `secure_box_${Date.now()}.zip`
-		link.click(); link.remove()
-	}, [images])
-
-	useEffect(() => {
-		return () => {
-			images.forEach(item => {
-				URL.revokeObjectURL(item.preview)
-				if (item.resultPreview) URL.revokeObjectURL(item.resultPreview)
-			})
+		const folder = zip.folder('encrypted_images')!
+		let index = 0
+		for (const { result, file } of images) {
+			if (result) folder.file(resultName(file.name, result.algo, result.blob, index++), result.blob)
 		}
-	}, [])
+		if (index) downloadBlob(await zip.generateAsync({ type: 'blob' }), `secure_box_${Date.now()}.zip`)
+	}
 
 	return (
 		<div className='relative px-6 pt-32 pb-12 text-sm max-sm:pt-28'>
 			<div className='mx-auto flex max-w-5xl flex-col gap-6'>
-				
-				<motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: INIT_DELAY }} className='space-y-2 text-center'>
+				<motion.div
+					initial={{ opacity: 0, scale: 0.9 }}
+					animate={{ opacity: 1, scale: 1 }}
+					transition={{ delay: INIT_DELAY }}
+					className='space-y-2 text-center'>
 					<p className='text-secondary text-xs tracking-[0.2em] uppercase'>Secure Box</p>
 					<h1 className='text-2xl font-semibold'>图片本地加解密</h1>
 					<p className='text-secondary'>纯前端混淆算法 · 数据不上传服务器</p>
 				</motion.div>
 
 				<motion.label
-					initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: INIT_DELAY + ANIMATION_DELAY }}
-					onDragEnter={handleDragEnter} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}
-					className={`group hover:border-brand/20 card relative flex cursor-pointer flex-col items-center justify-center gap-3 text-center transition-colors hover:bg-white/80 ${isDragging ? 'border-brand bg-white' : ''}`}
-				>
-					<input type='file' accept='image/*' multiple className='hidden' onChange={e => handleFiles(e.target.files)} />
-					<div className='bg-brand/10 text-brand/60 group-hover:bg-brand/10 flex h-20 w-20 items-center justify-center rounded-full text-3xl transition'>🔒</div>
-					<div><p className='text-base font-medium'>点击或拖拽图片</p><p className='text-secondary text-xs'>支持任意图片格式，处理后导出为 JPG</p></div>
+					initial={{ opacity: 0, scale: 0.9 }}
+					animate={{ opacity: 1, scale: 1 }}
+					transition={{ delay: INIT_DELAY + ANIMATION_DELAY }}
+					onDragEnter={handleDragEnter}
+					onDragOver={handleDragOver}
+					onDragLeave={handleDragLeave}
+					onDrop={handleDrop}
+					className={`group hover:border-brand/20 card relative flex cursor-pointer flex-col items-center justify-center gap-3 text-center transition-colors hover:bg-white/80 ${isDragging ? 'border-brand bg-white' : ''}`}>
+					<input
+						type='file'
+						accept='image/*,.png'
+						multiple
+						disabled={isImporting || isProcessing}
+						className='hidden'
+						onChange={e => {
+							void handleFiles(e.currentTarget.files)
+							e.currentTarget.value = ''
+						}}
+					/>
+					<div className='bg-brand/10 text-brand/60 group-hover:bg-brand/10 flex h-20 w-20 items-center justify-center rounded-full text-3xl transition'>
+						🔒
+					</div>
+					<div>
+						<p className='text-base font-medium'>{isImporting ? '正在读取图片…' : isProcessing ? '正在处理图片…' : '点击或拖拽图片'}</p>
+						<p className='text-secondary text-xs'>PNG 保留透明度并导出为 PNG，其他常见图片导出为 JPG</p>
+					</div>
 				</motion.label>
+				{importErrors.length > 0 && (
+					<div role='alert' className='rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800'>
+						<div className='flex justify-between gap-2'>
+							<strong>以下文件未能导入</strong>
+							<button type='button' onClick={() => setImportErrors([])}>
+								关闭
+							</button>
+						</div>
+						<ul className='mt-2 max-h-40 space-y-1 overflow-y-auto text-xs break-all'>
+							{importErrors.map((message, index) => (
+								<li key={index}>{message}</li>
+							))}
+						</ul>
+					</div>
+				)}
 
-				<motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: INIT_DELAY + 2 * ANIMATION_DELAY }} className='card relative'>
+				<motion.div
+					initial={{ opacity: 0, scale: 0.9 }}
+					animate={{ opacity: 1, scale: 1 }}
+					transition={{ delay: INIT_DELAY + 2 * ANIMATION_DELAY }}
+					className='card relative'>
 					<div className='flex flex-col gap-4 md:flex-row md:items-start md:justify-between'>
 						<div className='flex-1 space-y-4'>
 							<div>
 								<p className='text-secondary text-xs tracking-[0.2em] uppercase'>默认算法设置</p>
 								<div className='flex flex-wrap items-center gap-3 pt-2'>
 									<div className='flex items-center rounded-lg bg-slate-100 p-1'>
-										<button onClick={() => setAlgo('gilbert')} className={`rounded-md px-3 py-1 text-xs transition-all ${algo === 'gilbert' ? 'bg-white font-medium shadow-sm text-brand' : 'text-slate-500 hover:text-slate-700'}`}>Gilbert 像素混淆</button>
-										<button onClick={() => setAlgo('block')} className={`rounded-md px-3 py-1 text-xs transition-all ${algo === 'block' ? 'bg-white font-medium shadow-sm text-brand' : 'text-slate-500 hover:text-slate-700'}`}>Block 宫格拼图</button>
+										<button
+											onClick={() => setAlgo('gilbert')}
+											className={`rounded-md px-3 py-1 text-xs transition-all ${algo === 'gilbert' ? 'text-brand bg-white font-medium shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+											Gilbert 像素混淆
+										</button>
+										<button
+											onClick={() => setAlgo('block')}
+											className={`rounded-md px-3 py-1 text-xs transition-all ${algo === 'block' ? 'text-brand bg-white font-medium shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+											Block 宫格拼图
+										</button>
 									</div>
 								</div>
-								<p className='text-xs text-slate-500 mt-2 min-h-[1.5em] flex items-center flex-wrap gap-1'>
+								<p className='mt-2 flex min-h-[1.5em] flex-wrap items-center gap-1 text-xs text-slate-500'>
 									{algo === 'gilbert' ? (
 										<>
 											基于 Gilbert 空间填充曲线打乱像素，效果类似噪声。
-											<a href="https://xfqtphx.netlify.app/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 text-brand hover:underline hover:text-brand/80 transition-colors ml-1" title="访问原作者工具">
-												<ExternalLink className="w-3 h-3" /> 算法来源
+											<a
+												href='https://xfqtphx.netlify.app/'
+												target='_blank'
+												rel='noopener noreferrer'
+												className='text-brand hover:text-brand/80 ml-1 inline-flex items-center gap-0.5 transition-colors hover:underline'
+												title='访问原作者工具'>
+												<ExternalLink className='h-3 w-3' /> 算法来源
 											</a>
 										</>
 									) : (
 										<>
 											将图片切分为网格并打乱顺序，支持密钥保护。
-											<a href="https://tool.hadsky.com/enimg" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 text-brand hover:underline hover:text-brand/80 transition-colors ml-1" title="访问原作者工具">
-												<ExternalLink className="w-3 h-3" /> 算法来源
+											<a
+												href='https://tool.hadsky.com/enimg'
+												target='_blank'
+												rel='noopener noreferrer'
+												className='text-brand hover:text-brand/80 ml-1 inline-flex items-center gap-0.5 transition-colors hover:underline'
+												title='访问原作者工具'>
+												<ExternalLink className='h-3 w-3' /> 算法来源
 											</a>
 										</>
 									)}
 								</p>
 							</div>
 							{algo === 'block' && (
-								<div className='flex flex-wrap items-center gap-4 animate-in fade-in slide-in-from-top-2'>
+								<div className='animate-in fade-in slide-in-from-top-2 flex flex-wrap items-center gap-4'>
 									<div className='flex items-center gap-2'>
 										<label className='text-secondary text-xs tracking-[0.2em] uppercase'>等级</label>
-										<input type='number' min={2} max={100} value={blockLevel} onChange={e => setBlockLevel(Number(e.target.value))} className='w-16 rounded border border-slate-200 px-2 py-1 text-sm focus:border-brand outline-none' />
+										<input
+											type='number'
+											min={2}
+											max={100}
+											value={blockLevel}
+											onChange={e => setBlockLevel(Number(e.target.value))}
+											className='focus:border-brand w-16 rounded border border-slate-200 px-2 py-1 text-sm outline-none'
+										/>
 									</div>
 									<div className='flex items-center gap-2'>
 										<label className='text-secondary text-xs tracking-[0.2em] uppercase'>密钥</label>
-										<input type='text' placeholder='默认' value={blockKey} onChange={e => setBlockKey(e.target.value)} className='w-36 rounded border border-slate-200 px-2 py-1 text-sm focus:border-brand outline-none' />
+										<input
+											type='text'
+											placeholder='默认'
+											value={blockKey}
+											onChange={e => setBlockKey(e.target.value)}
+											className='focus:border-brand w-36 rounded border border-slate-200 px-2 py-1 text-sm outline-none'
+										/>
 									</div>
 								</div>
 							)}
 						</div>
-						
-						<div className='flex flex-wrap gap-2 text-sm self-end md:self-auto'>
-							<button onClick={handleResetAll} disabled={!hasProcessed || isProcessing} className='rounded-full border border-slate-200 px-4 py-2 font-medium transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-300 flex items-center gap-2'>
-								<RotateCcw className="w-4 h-4" /> 全部还原
+
+						<div className='flex flex-wrap gap-2 self-end text-sm md:self-auto'>
+							<button
+								onClick={handleResetAll}
+								disabled={!hasProcessed || isProcessing || isImporting}
+								className='flex items-center gap-2 rounded-full border border-slate-200 px-4 py-2 font-medium transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-300'>
+								<RotateCcw className='h-4 w-4' /> 全部还原
 							</button>
-							<button onClick={() => handleRunAll('encrypt')} disabled={!hasImages || isProcessing} className='rounded-full border border-slate-200 px-4 py-2 font-medium transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-300 flex items-center gap-2'>
-								<Lock className="w-4 h-4" /> 全部加密
+							<button
+								onClick={() => run(images, 'encrypt')}
+								disabled={!hasImages || isProcessing || isImporting}
+								className='flex items-center gap-2 rounded-full border border-slate-200 px-4 py-2 font-medium transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-300'>
+								<Lock className='h-4 w-4' /> 全部加密
 							</button>
-							<button onClick={() => handleRunAll('decrypt')} disabled={!hasImages || isProcessing} className='rounded-full border border-slate-200 px-4 py-2 font-medium transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-300 flex items-center gap-2'>
-								<Unlock className="w-4 h-4" /> 全部解密
+							<button
+								onClick={() => run(images, 'decrypt')}
+								disabled={!hasImages || isProcessing || isImporting}
+								className='flex items-center gap-2 rounded-full border border-slate-200 px-4 py-2 font-medium transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-300'>
+								<Unlock className='h-4 w-4' /> 全部解密
 							</button>
-							<button onClick={handleDownloadAll} disabled={!hasProcessed} className='border-brand text-brand rounded-full border px-4 py-2 font-semibold transition hover:bg-brand/10 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-300 flex items-center gap-2'>
-								<Download className="w-4 h-4" /> 全部下载
+							<button
+								onClick={handleDownloadAll}
+								disabled={!hasProcessed || isProcessing || isImporting}
+								className='border-brand text-brand hover:bg-brand/10 flex items-center gap-2 rounded-full border px-4 py-2 font-semibold transition disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-300'>
+								<Download className='h-4 w-4' /> 全部下载
 							</button>
 						</div>
 					</div>
@@ -334,59 +350,75 @@ export default function Page() {
 				{hasImages && (
 					<motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className='space-y-4'>
 						{images.map((item, index) => {
-							const { file, preview, status, width, height } = item
-							const isDone = status === 'done'
+							const { file, source, result, status, width, height } = item
+							const isDone = !!result
 							const isError = status === 'error'
-							
+
 							return (
-								<motion.div 
-									key={item.id} 
-									layout 
-									// 修改：复用上传区的高亮逻辑 hover:border-brand/20 hover:bg-white/80
-									className='card group relative flex flex-col md:flex-row h-auto md:h-64 gap-4 p-4 transition-colors hover:border-brand/20 hover:bg-white/80'
-								>
+								<motion.div
+									key={item.id}
+									layout
+									className='card group hover:border-brand/20 relative flex h-auto flex-col gap-4 p-4 transition-colors hover:bg-white/80 md:h-64 md:flex-row'>
 									{/* 左：原图 */}
-									<div 
-										className='relative flex-1 rounded-2xl border border-slate-100 bg-slate-50/50 overflow-hidden group/img min-h-[200px] cursor-zoom-in' 
-										onClick={() => setPreviewTarget({ index, type: 'original' })}
-									>
-										<span className='absolute left-3 top-3 z-10 rounded-md bg-black/50 px-2 py-1 text-[10px] font-bold text-white backdrop-blur'>原图</span>
-										<img src={preview} className='h-full w-full object-cover transition-transform duration-500 group-hover/img:scale-105' alt="Original" />
-										{/* 移除了中间的圆形图标遮罩 */}
+									<div
+										className='group/img relative min-h-[200px] flex-1 cursor-zoom-in overflow-hidden rounded-2xl border border-slate-100 bg-slate-50/50'
+										onClick={() => setPreviewTarget({ index, type: 'original' })}>
+										<span className='absolute top-3 left-3 z-10 rounded-md bg-black/50 px-2 py-1 text-[10px] font-bold text-white backdrop-blur'>原图</span>
+										<BlobImage
+											source={source}
+											className='h-full w-full object-cover transition-transform duration-500 group-hover/img:scale-105'
+											alt='Original'
+										/>
 									</div>
 
-									<div className='hidden md:flex flex-col items-center justify-center text-slate-300 gap-2 w-8 shrink-0'>
-										{status === 'processing' ? <RefreshCw className='w-5 h-5 animate-spin text-brand' /> : <ArrowRight className='w-5 h-5' />}
+									<div className='hidden w-8 shrink-0 flex-col items-center justify-center gap-2 text-slate-300 md:flex'>
+										{status === 'processing' ? <RefreshCw className='text-brand h-5 w-5 animate-spin' /> : <ArrowRight className='h-5 w-5' />}
 									</div>
 
 									{/* 中：结果图 */}
-									<div 
-										className={`relative flex-1 rounded-2xl border border-slate-100 bg-slate-100/50 overflow-hidden group/img min-h-[200px] transition-all ${isDone ? 'cursor-zoom-in' : ''}`}
-										onClick={() => isDone && setPreviewTarget({ index, type: 'result' })}
-									>
-										<span className='absolute left-3 top-3 z-10 rounded-md bg-brand/80 px-2 py-1 text-[10px] font-bold text-white backdrop-blur'>结果</span>
+									<div
+										className={`group/img relative min-h-[200px] flex-1 overflow-hidden rounded-2xl border border-slate-100 bg-slate-100/50 transition-all ${isDone ? 'cursor-zoom-in' : ''}`}
+										onClick={() => isDone && setPreviewTarget({ index, type: 'result' })}>
+										<span className='bg-brand/80 absolute top-3 left-3 z-10 rounded-md px-2 py-1 text-[10px] font-bold text-white backdrop-blur'>结果</span>
 										{isDone ? (
-											<img src={item.resultPreview} className='h-full w-full object-cover transition-transform duration-500 group-hover/img:scale-105' alt="Result" />
-											// 移除了中间的圆形图标遮罩
+											<BlobImage
+												source={result.blob}
+												className='h-full w-full object-cover transition-transform duration-500 group-hover/img:scale-105'
+												alt='Result'
+											/>
 										) : isError ? (
-											<div className='flex h-full w-full items-center justify-center text-rose-400'>处理失败</div>
+											<div className='flex h-full w-full items-center justify-center px-3 text-center text-rose-600'>{item.error}</div>
 										) : (
 											<div className='flex h-full w-full flex-col items-center justify-center gap-2 text-slate-300'>
-												{status === 'processing' ? <><RefreshCw className='w-8 h-8 animate-spin text-brand/50' /><span className='text-xs'>正在处理...</span></> : <><Lock className='w-8 h-8 opacity-20' /><span className='text-xs'>等待操作</span></>}
+												{status === 'processing' ? (
+													<>
+														<RefreshCw className='text-brand/50 h-8 w-8 animate-spin' />
+														<span className='text-xs'>正在处理...</span>
+													</>
+												) : (
+													<>
+														<Lock className='h-8 w-8 opacity-20' />
+														<span className='text-xs'>等待操作</span>
+													</>
+												)}
 											</div>
 										)}
 									</div>
 
 									{/* 右：操作 */}
-									<div className='flex w-full md:w-56 flex-col justify-between gap-4 py-2 shrink-0'>
+									<div className='flex w-full shrink-0 flex-col justify-between gap-4 py-2 md:w-56'>
 										<div className='space-y-1'>
-											<h3 className='font-medium text-slate-900 line-clamp-2 leading-tight' title={file.name}>{file.name}</h3>
-											<div className='space-y-0.5 text-xs text-secondary'>
-												<p>{width} × {height} px</p>
+											<h3 className='line-clamp-2 leading-tight font-medium text-slate-900' title={file.name}>
+												{file.name}
+											</h3>
+											<div className='text-secondary space-y-0.5 text-xs'>
+												<p>
+													{width} × {height} px
+												</p>
 												<p>{formatBytes(file.size)}</p>
-												{isDone && item.usedAlgo && (
+												{isDone && (
 													<p className='mt-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500'>
-														{item.usedAlgo === 'gilbert' ? 'Pixel' : 'Block'} Algo
+														{result.algo === 'gilbert' ? 'Pixel' : 'Block'} · {result.blob.type === 'image/png' ? 'PNG' : 'JPG'}
 													</p>
 												)}
 											</div>
@@ -395,20 +427,40 @@ export default function Page() {
 										<div className='flex flex-col gap-2'>
 											{isDone ? (
 												<>
-													<button onClick={() => handleSwitchAlgo(index)} className='flex w-full items-center justify-center gap-2 rounded-full border border-slate-200 bg-white/50 py-2 text-xs font-medium text-slate-700 transition hover:bg-white hover:text-brand hover:border-brand/30 active:scale-95'>
-														<ArrowLeftRight className='w-3.5 h-3.5' /> 切换算法
+													<button
+														disabled={isProcessing || isImporting}
+														onClick={() => run([item], result.mode, result.algo === 'gilbert' ? 'block' : 'gilbert')}
+														className='hover:text-brand hover:border-brand/30 flex w-full items-center justify-center gap-2 rounded-full border border-slate-200 bg-white/50 py-2 text-xs font-medium text-slate-700 transition hover:bg-white active:scale-95'>
+														<ArrowLeftRight className='h-3.5 w-3.5' /> 切换算法
 													</button>
-													<button onClick={() => handleDownload(index)} className='flex w-full items-center justify-center gap-2 rounded-full bg-brand py-2 text-xs font-medium text-white shadow-sm transition hover:opacity-90 active:scale-95'>
-														<Download className='w-3.5 h-3.5' /> 下载文件
+													<button
+														onClick={() => downloadBlob(result.blob, resultName(file.name, result.algo, result.blob))}
+														className='bg-brand flex w-full items-center justify-center gap-2 rounded-full py-2 text-xs font-medium text-white shadow-sm transition hover:opacity-90 active:scale-95'>
+														<Download className='h-3.5 w-3.5' /> 下载文件
 													</button>
 												</>
 											) : (
 												<div className='grid grid-cols-2 gap-2'>
-													<button onClick={() => handleRunSingle(index, 'encrypt')} disabled={status === 'processing'} className='flex w-full items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white/50 py-2 text-xs font-medium text-slate-700 transition hover:bg-white hover:border-brand hover:text-brand active:scale-95 disabled:opacity-50'><Lock className='w-3 h-3' /> 加密</button>
-													<button onClick={() => handleRunSingle(index, 'decrypt')} disabled={status === 'processing'} className='flex w-full items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white/50 py-2 text-xs font-medium text-slate-700 transition hover:bg-white hover:border-brand hover:text-brand active:scale-95 disabled:opacity-50'><Unlock className='w-3 h-3' /> 解密</button>
+													<button
+														onClick={() => run([item], 'encrypt')}
+														disabled={isProcessing || isImporting}
+														className='hover:border-brand hover:text-brand flex w-full items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white/50 py-2 text-xs font-medium text-slate-700 transition hover:bg-white active:scale-95 disabled:opacity-50'>
+														<Lock className='h-3 w-3' /> 加密
+													</button>
+													<button
+														onClick={() => run([item], 'decrypt')}
+														disabled={isProcessing || isImporting}
+														className='hover:border-brand hover:text-brand flex w-full items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white/50 py-2 text-xs font-medium text-slate-700 transition hover:bg-white active:scale-95 disabled:opacity-50'>
+														<Unlock className='h-3 w-3' /> 解密
+													</button>
 												</div>
 											)}
-											<button onClick={() => handleRemove(index)} className='flex w-full items-center justify-center gap-2 rounded-full border border-transparent py-2 text-xs font-medium text-slate-400 transition hover:bg-rose-50 hover:text-rose-500'><Trash2 className='w-3.5 h-3.5' /> 移除图片</button>
+											<button
+												disabled={isProcessing}
+												onClick={() => setImages(prev => prev.filter(image => image.id !== item.id))}
+												className='flex w-full items-center justify-center gap-2 rounded-full border border-transparent py-2 text-xs font-medium text-slate-400 transition hover:bg-rose-50 hover:text-rose-500'>
+												<Trash2 className='h-3.5 w-3.5' /> 移除图片
+											</button>
 										</div>
 									</div>
 								</motion.div>
@@ -419,28 +471,17 @@ export default function Page() {
 			</div>
 
 			{/* 单图放大查看模态框 */}
-			{previewTarget !== null && images[previewTarget.index] && (
+			{previewTarget && previewItem && previewBlob && (
 				<DialogModal open={true} onClose={() => setPreviewTarget(null)} className='w-full max-w-5xl'>
 					<div className='flex flex-col items-center p-2 outline-none' onClick={() => setPreviewTarget(null)}>
 						<div className='mb-2 text-center'>
-							<h3 className='text-lg font-semibold text-slate-800'>
-								{previewTarget.type === 'original' ? '原始图片' : '处理结果'}
-							</h3>
-							<p className='text-xs text-secondary mt-0.5'>
-								{previewTarget.type === 'original' 
-									? `${images[previewTarget.index].width} × ${images[previewTarget.index].height} px`
-									: `文件大小: ${formatBytes(images[previewTarget.index].resultBlob?.size || 0)}`}
+							<h3 className='text-lg font-semibold text-slate-800'>{previewTarget.type === 'original' ? '原始图片' : '处理结果'}</h3>
+							<p className='text-secondary mt-0.5 text-xs'>
+								{previewTarget.type === 'original' ? `${previewItem.width} × ${previewItem.height} px` : `文件大小: ${formatBytes(previewBlob.size)}`}
 							</p>
 						</div>
-						<div className='relative flex items-center justify-center w-full'>
-							<img 
-								src={previewTarget.type === 'original' 
-									? images[previewTarget.index].preview 
-									: images[previewTarget.index].resultPreview
-								} 
-								alt='Preview' 
-								className='max-h-[85vh] max-w-full rounded-lg object-contain shadow-sm' 
-							/>
+						<div className='relative flex w-full items-center justify-center'>
+							<BlobImage source={previewBlob} alt='Preview' className='max-h-[85vh] max-w-full rounded-lg object-contain shadow-sm' />
 						</div>
 						<p className='mt-2 text-xs text-slate-400'>点击任意空白处关闭</p>
 					</div>

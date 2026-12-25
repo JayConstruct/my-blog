@@ -3,13 +3,18 @@
 
 export const GilbertAlgo = {
 	gilbert2d(width: number, height: number) {
-		const coordinates: [number, number][] = []
-		if (width >= height) this.generate2d(0, 0, width, 0, 0, height, coordinates)
-		else this.generate2d(0, 0, 0, height, width, 0, coordinates)
-		return coordinates
+		// 每个像素只存一个线性下标，避免大图创建数百万个坐标数组。
+		const curve = new Uint32Array(width * height)
+		let index = 0
+		const visit = (x: number, y: number) => {
+			curve[index++] = x + y * width
+		}
+		if (width >= height) this.generate2d(0, 0, width, 0, 0, height, visit)
+		else this.generate2d(0, 0, 0, height, width, 0, visit)
+		return curve
 	},
 
-	generate2d(x: number, y: number, ax: number, ay: number, bx: number, by: number, coordinates: [number, number][]) {
+	generate2d(x: number, y: number, ax: number, ay: number, bx: number, by: number, visit: (x: number, y: number) => void) {
 		const w = Math.abs(ax + ay)
 		const h = Math.abs(bx + by)
 		const dax = Math.sign(ax)
@@ -19,7 +24,7 @@ export const GilbertAlgo = {
 
 		if (h === 1) {
 			for (let i = 0; i < w; i++) {
-				coordinates.push([x, y])
+				visit(x, y)
 				x += dax
 				y += day
 			}
@@ -27,7 +32,7 @@ export const GilbertAlgo = {
 		}
 		if (w === 1) {
 			for (let i = 0; i < h; i++) {
-				coordinates.push([x, y])
+				visit(x, y)
 				x += dbx
 				y += dby
 			}
@@ -47,44 +52,33 @@ export const GilbertAlgo = {
 				ax2 += dax
 				ay2 += day
 			}
-			this.generate2d(x, y, ax2, ay2, bx, by, coordinates)
-			this.generate2d(x + ax2, y + ay2, ax - ax2, ay - ay2, bx, by, coordinates)
+			this.generate2d(x, y, ax2, ay2, bx, by, visit)
+			this.generate2d(x + ax2, y + ay2, ax - ax2, ay - ay2, bx, by, visit)
 		} else {
 			if (h2 % 2 && h > 2) {
 				bx2 += dbx
 				by2 += dby
 			}
-			this.generate2d(x, y, bx2, by2, ax2, ay2, coordinates)
-			this.generate2d(x + bx2, y + by2, ax, ay, bx - bx2, by - by2, coordinates)
-			this.generate2d(x + (ax - dax) + (bx2 - dbx), y + (ay - day) + (by2 - dby), -bx2, -by2, -(ax - ax2), -(ay - ay2), coordinates)
+			this.generate2d(x, y, bx2, by2, ax2, ay2, visit)
+			this.generate2d(x + bx2, y + by2, ax, ay, bx - bx2, by - by2, visit)
+			this.generate2d(x + (ax - dax) + (bx2 - dbx), y + (ay - day) + (by2 - dby), -bx2, -by2, -(ax - ax2), -(ay - ay2), visit)
 		}
 	},
 
 	process(imgData: ImageData, type: 'encrypt' | 'decrypt') {
 		const width = imgData.width
 		const height = imgData.height
-		const newImgData = new ImageData(new Uint8ClampedArray(imgData.data), width, height)
+		const newImgData = new ImageData(width, height)
+		const input = new Uint32Array(imgData.data.buffer, imgData.data.byteOffset, width * height)
+		const output = new Uint32Array(newImgData.data.buffer)
 		const curve = this.gilbert2d(width, height)
-		const offset = Math.round(((Math.sqrt(5) - 1) / 2) * width * height)
-		const totalPixels = width * height
+		const offset = Math.round(((Math.sqrt(5) - 1) / 2) * curve.length)
 
-		for (let i = 0; i < totalPixels; i++) {
-			const old_pos = curve[i]
-			const new_pos = curve[(i + offset) % totalPixels]
-			
-			const old_p = 4 * (old_pos[0] + old_pos[1] * width)
-			const new_p = 4 * (new_pos[0] + new_pos[1] * width)
-
-			if (type === 'encrypt') {
-				// 复制 4 个通道 (R, G, B, A)
-				for (let c = 0; c < 4; c++) {
-					newImgData.data[new_p + c] = imgData.data[old_p + c]
-				}
-			} else {
-				for (let c = 0; c < 4; c++) {
-					newImgData.data[old_p + c] = imgData.data[new_p + c]
-				}
-			}
+		for (let i = 0; i < curve.length; i++) {
+			const from = curve[i]
+			const to = curve[(i + offset) % curve.length]
+			if (type === 'encrypt') output[to] = input[from]
+			else output[from] = input[to]
 		}
 		return newImgData
 	}
