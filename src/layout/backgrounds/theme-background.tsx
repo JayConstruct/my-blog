@@ -26,6 +26,6 @@ export function ThemeBackground({ themeId, bubbleColors, regenerateKey = 0 }: Th
 		return <div aria-hidden='true' className='bamboo-landscape pointer-events-none fixed inset-0 z-0 overflow-hidden' />
 	}
 
-	// glass-sky & glass-spring
+	// 经典毛玻璃主题
 	return <BlurredBubblesBackground colors={bubbleColors} regenerateKey={regenerateKey} />
 }

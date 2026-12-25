@@ -1,4 +1,4 @@
-export type ThemeId = 'glass-sky' | 'glass-spring' | 'lotus-moonlight' | 'monochrome-grid' | 'bamboo-ink'
+export type ThemeId = 'glass-orange' | 'glass-sky' | 'glass-spring' | 'lotus-moonlight' | 'monochrome-grid' | 'bamboo-ink'
 
 export interface ThemeTokens {
 	colorBrand: string
@@ -28,13 +28,41 @@ export interface ThemePreset {
 		muted: string
 		accent: string
 		accent2: string
-		style: 'lotus' | 'monochrome' | 'bamboo' | 'glass-sky' | 'glass-spring'
+		style: 'lotus' | 'monochrome' | 'bamboo' | 'glass-orange' | 'glass-sky' | 'glass-spring'
 	}
 }
 
-export const DEFAULT_THEME_ID: ThemeId = 'bamboo-ink'
+export const DEFAULT_THEME_ID: ThemeId = 'glass-orange'
 
 export const THEME_PRESETS: ThemePreset[] = [
+	{
+		id: 'glass-orange',
+		name: '暖橙',
+		subtitle: '橙红与金黄的渐变，搭配柔光气泡和大圆角半透明卡片',
+		tag: '经典 · 毛玻璃',
+		useBubbles: true,
+		backgroundColors: ['#FCC841', '#DFEFFC', '#DEDE92', '#DE4331', '#FE9750', '#FCC841'],
+		tokens: {
+			colorBrand: '#de4331',
+			colorBrandSecondary: '#FCC841',
+			colorPrimary: '#4E3F42',
+			colorSecondary: '#7b888e',
+			colorBg: '#eeeeee',
+			colorBorder: '#ffffff',
+			colorCard: '#ffffff66',
+			colorArticle: '#ffffffcc'
+		},
+		preview: {
+			bg: '#eeeeee',
+			card: 'rgba(255,255,255,0.68)',
+			border: '#ffffff',
+			text: '#4E3F42',
+			muted: '#7b888e',
+			accent: '#de4331',
+			accent2: '#FCC841',
+			style: 'glass-orange'
+		}
+	},
 	{
 		id: 'glass-sky',
 		name: '晴空',

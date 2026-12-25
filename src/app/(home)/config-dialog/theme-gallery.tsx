@@ -104,7 +104,7 @@ function ThemeMiniature({ preset }: { preset: ThemePreset }) {
 		)
 	}
 
-	// Classic glass-sky & glass-spring
+	// 经典毛玻璃主题
 	return (
 		<div
 			className='relative h-32 w-full overflow-hidden border-b border-slate-200/70 p-3.5'
